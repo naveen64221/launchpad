@@ -1,0 +1,77 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: flashcart-api
+  labels:
+    {{- include "flashcart.labels" . | nindent 4 }}
+    app: flashcart-api
+spec:
+  {{- if not .Values.api.autoscaling.enabled }}
+  replicas: {{ .Values.api.replicas }}
+  {{- end }}
+  strategy:
+    type: RollingUpdate
+    rollingUpdate: { maxUnavailable: 0, maxSurge: 1 }   # zero-downtime deploys
+  selector:
+    matchLabels: { app: flashcart-api }
+  template:
+    metadata:
+      labels: { app: flashcart-api }
+    spec:
+      enableServiceLinks: false
+      securityContext:
+        runAsUser: 1000
+        runAsGroup: 1000
+      # Wait until the database, Redis and Kafka accept connections before starting.
+      initContainers:
+        - name: wait-for-dependencies
+          image: busybox:1.36
+          command: ["sh", "-c"]
+          args:
+            - |
+              for target in flashcart-postgres:5432 flashcart-redis:6379 flashcart-kafka:9092; do
+                until nc -z ${target%:*} ${target#*:}; do echo "waiting for $target"; sleep 2; done
+              done
+          resources:
+            requests: { cpu: 10m, memory: 16Mi }
+            limits: { cpu: 100m, memory: 32Mi }
+          {{- include "flashcart.containerSecurity" . | nindent 10 }}
+      containers:
+        - name: api
+          image: {{ .Values.api.image }}
+          imagePullPolicy: IfNotPresent
+          ports: [{ containerPort: 8080, name: http }]
+          env:
+            - { name: SPRING_DATASOURCE_URL, value: "jdbc:postgresql://flashcart-postgres:5432/{{ .Values.postgres.database }}" }
+            - { name: SPRING_DATASOURCE_USERNAME, value: {{ .Values.postgres.user | quote }} }
+            - name: SPRING_DATASOURCE_PASSWORD
+              valueFrom: { secretKeyRef: { name: flashcart-db, key: password } }
+            - { name: SPRING_DATA_REDIS_HOST, value: "flashcart-redis" }
+            - { name: SPRING_KAFKA_BOOTSTRAP_SERVERS, value: "flashcart-kafka:9092" }
+            - { name: JAVA_TOOL_OPTIONS, value: "-XX:MaxRAMPercentage=75" }
+          # Spring Boot turns these endpoints on automatically when it runs on Kubernetes.
+          startupProbe:
+            httpGet: { path: /actuator/health/liveness, port: http }
+            periodSeconds: 5
+            failureThreshold: 30           # up to 150 s to start
+          livenessProbe:
+            httpGet: { path: /actuator/health/liveness, port: http }
+            periodSeconds: 10
+          readinessProbe:
+            httpGet: { path: /actuator/health/readiness, port: http }
+            periodSeconds: 5
+          resources: {{- toYaml .Values.api.resources | nindent 12 }}
+          {{- include "flashcart.containerSecurity" . | nindent 10 }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: flashcart-api
+  labels:
+    {{- include "flashcart.labels" . | nindent 4 }}
+    app: flashcart-api
+spec:
+  type: NodePort
+  selector: { app: flashcart-api }
+  ports:
+    - { name: http, port: 8080, targetPort: http, nodePort: {{ .Values.api.nodePort }} }

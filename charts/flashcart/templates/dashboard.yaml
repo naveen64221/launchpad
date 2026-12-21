@@ -1,0 +1,76 @@
+{{- if .Values.monitoring.enabled }}
+# Grafana loads any ConfigMap with the label grafana_dashboard: "1" as a dashboard.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: flashcart-dashboard
+  labels:
+    {{- include "flashcart.labels" . | nindent 4 }}
+    grafana_dashboard: "1"
+data:
+  flashcart.json: |-
+    {
+      "title": "FlashCart Overview",
+      "uid": "flashcart-overview",
+      "timezone": "browser",
+      "refresh": "10s",
+      "time": { "from": "now-30m", "to": "now" },
+      "schemaVersion": 39,
+      "panels": [
+        {
+          "type": "stat", "title": "Availability (5m)", "gridPos": { "x": 0, "y": 0, "w": 6, "h": 5 },
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "fieldConfig": { "defaults": { "unit": "percentunit", "decimals": 2 } },
+          "targets": [ { "expr": "flashcart:availability:ratio_rate5m", "refId": "A" } ]
+        },
+        {
+          "type": "stat", "title": "API pods ready", "gridPos": { "x": 6, "y": 0, "w": 6, "h": 5 },
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "targets": [ { "expr": "sum(kube_deployment_status_replicas_available{namespace=\"{{ .Release.Namespace }}\", deployment=\"flashcart-api\"})", "refId": "A" } ]
+        },
+        {
+          "type": "stat", "title": "Order p95 latency", "gridPos": { "x": 12, "y": 0, "w": 6, "h": 5 },
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "fieldConfig": { "defaults": { "unit": "s", "decimals": 3 } },
+          "targets": [ { "expr": "flashcart:latency_p95:seconds_rate5m", "refId": "A" } ]
+        },
+        {
+          "type": "stat", "title": "Pod restarts (1h)", "gridPos": { "x": 18, "y": 0, "w": 6, "h": 5 },
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "targets": [ { "expr": "sum(increase(kube_pod_container_status_restarts_total{namespace=\"{{ .Release.Namespace }}\"}[1h]))", "refId": "A" } ]
+        },
+        {
+          "type": "timeseries", "title": "Orders per second: placed (201) vs sold out (409)", "gridPos": { "x": 0, "y": 5, "w": 12, "h": 9 },
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "fieldConfig": { "defaults": { "unit": "reqps" } },
+          "targets": [
+            { "expr": "sum(rate(http_server_requests_seconds_count{namespace=\"{{ .Release.Namespace }}\", uri=\"/orders\", status=\"201\"}[1m]))", "legendFormat": "placed", "refId": "A" },
+            { "expr": "sum(rate(http_server_requests_seconds_count{namespace=\"{{ .Release.Namespace }}\", uri=\"/orders\", status=\"409\"}[1m]))", "legendFormat": "sold out", "refId": "B" }
+          ]
+        },
+        {
+          "type": "timeseries", "title": "Requests per second by status", "gridPos": { "x": 12, "y": 5, "w": 12, "h": 9 },
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "fieldConfig": { "defaults": { "unit": "reqps" } },
+          "targets": [
+            { "expr": "sum by (status) (rate(http_server_requests_seconds_count{namespace=\"{{ .Release.Namespace }}\"}[1m]))", "legendFormat": "{{"{{"}}status{{"}}"}}", "refId": "A" }
+          ]
+        },
+        {
+          "type": "timeseries", "title": "JVM heap used per pod", "gridPos": { "x": 0, "y": 14, "w": 12, "h": 8 },
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "fieldConfig": { "defaults": { "unit": "bytes" } },
+          "targets": [
+            { "expr": "sum by (pod) (jvm_memory_used_bytes{namespace=\"{{ .Release.Namespace }}\", area=\"heap\"})", "legendFormat": "{{"{{"}}pod{{"}}"}}", "refId": "A" }
+          ]
+        },
+        {
+          "type": "timeseries", "title": "CPU per pod (cores)", "gridPos": { "x": 12, "y": 14, "w": 12, "h": 8 },
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "targets": [
+            { "expr": "sum by (pod) (rate(container_cpu_usage_seconds_total{namespace=\"{{ .Release.Namespace }}\", container!=\"\"}[2m]))", "legendFormat": "{{"{{"}}pod{{"}}"}}", "refId": "A" }
+          ]
+        }
+      ]
+    }
+{{- end }}

@@ -1,0 +1,47 @@
+{{- if .Values.networkPolicies.enabled }}
+# Zero-trust networking: data stores accept traffic only from the services that need them.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: postgres-allow-app-only
+  labels:
+    {{- include "flashcart.labels" . | nindent 4 }}
+spec:
+  podSelector: { matchLabels: { app: flashcart-postgres } }
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector: { matchLabels: { app: flashcart-api } }
+        - podSelector: { matchLabels: { app: flashcart-pipeline } }
+      ports: [{ port: 5432 }]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: redis-allow-api-only
+  labels:
+    {{- include "flashcart.labels" . | nindent 4 }}
+spec:
+  podSelector: { matchLabels: { app: flashcart-redis } }
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector: { matchLabels: { app: flashcart-api } }
+      ports: [{ port: 6379 }]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: kafka-allow-app-only
+  labels:
+    {{- include "flashcart.labels" . | nindent 4 }}
+spec:
+  podSelector: { matchLabels: { app: flashcart-kafka } }
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector: { matchLabels: { app: flashcart-api } }
+        - podSelector: { matchLabels: { app: flashcart-pipeline } }
+        - podSelector: { matchLabels: { app: flashcart-kafka } }
+      ports: [{ port: 9092 }, { port: 9093 }]
+{{- end }}

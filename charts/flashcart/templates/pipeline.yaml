@@ -1,0 +1,45 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: flashcart-pipeline
+  labels:
+    {{- include "flashcart.labels" . | nindent 4 }}
+    app: flashcart-pipeline
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: flashcart-pipeline }
+  template:
+    metadata:
+      labels: { app: flashcart-pipeline }
+    spec:
+      enableServiceLinks: false
+      securityContext:
+        runAsUser: 1000
+        runAsGroup: 1000
+      initContainers:
+        - name: wait-for-dependencies
+          image: busybox:1.36
+          command: ["sh", "-c"]
+          args:
+            - |
+              for target in flashcart-postgres:5432 flashcart-kafka:9092; do
+                until nc -z ${target%:*} ${target#*:}; do echo "waiting for $target"; sleep 2; done
+              done
+          resources:
+            requests: { cpu: 10m, memory: 16Mi }
+            limits: { cpu: 100m, memory: 32Mi }
+          {{- include "flashcart.containerSecurity" . | nindent 10 }}
+      containers:
+        - name: pipeline
+          image: {{ .Values.pipeline.image }}
+          imagePullPolicy: IfNotPresent
+          env:
+            - { name: KAFKA_BOOTSTRAP, value: "flashcart-kafka:9092" }
+            - { name: DB_HOST, value: "flashcart-postgres" }
+            - { name: DB_NAME, value: {{ .Values.postgres.database | quote }} }
+            - { name: DB_USER, value: {{ .Values.postgres.user | quote }} }
+            - name: DB_PASSWORD
+              valueFrom: { secretKeyRef: { name: flashcart-db, key: password } }
+          resources: {{- toYaml .Values.pipeline.resources | nindent 12 }}
+          {{- include "flashcart.containerSecurity" . | nindent 10 }}

@@ -1,0 +1,69 @@
+{{- if .Values.monitoring.enabled }}
+# Tells Prometheus to scrape the API's metrics every 15 seconds.
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: flashcart-api
+  labels:
+    {{- include "flashcart.labels" . | nindent 4 }}
+spec:
+  selector:
+    matchLabels: { app: flashcart-api }
+  endpoints:
+    - port: http
+      path: /actuator/prometheus
+      interval: 15s
+---
+# SLO recording rules and alerts. See docs/slo.md and docs/runbook.md.
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: flashcart-slo
+  labels:
+    {{- include "flashcart.labels" . | nindent 4 }}
+spec:
+  groups:
+    - name: flashcart-slo.recording
+      rules:
+        # Share of requests that did NOT fail with a server error (5xx), over 5 minutes.
+        - record: flashcart:availability:ratio_rate5m
+          expr: |
+            1 - (
+              (sum(rate(http_server_requests_seconds_count{namespace="{{ .Release.Namespace }}", status=~"5.."}[5m])) or vector(0))
+              /
+              clamp_min(sum(rate(http_server_requests_seconds_count{namespace="{{ .Release.Namespace }}"}[5m])), 1e-9)
+            )
+        - record: flashcart:latency_p95:seconds_rate5m
+          expr: |
+            histogram_quantile(0.95,
+              sum by (le) (rate(http_server_requests_seconds_bucket{namespace="{{ .Release.Namespace }}", uri="/orders"}[5m])))
+    - name: flashcart.alerts
+      rules:
+        - alert: FlashCartApiDown
+          expr: sum(kube_deployment_status_replicas_available{namespace="{{ .Release.Namespace }}", deployment="flashcart-api"}) < 1
+          for: 2m
+          labels: { severity: critical }
+          annotations:
+            summary: No FlashCart API pods are available
+            runbook: docs/runbook.md#flashcartapidown
+        - alert: FlashCartHighErrorRate
+          expr: flashcart:availability:ratio_rate5m < 0.99
+          for: 5m
+          labels: { severity: critical }
+          annotations:
+            summary: More than 1% of API requests are failing (5xx)
+            runbook: docs/runbook.md#flashcarthigherrorrate
+        - alert: FlashCartSlowOrders
+          expr: flashcart:latency_p95:seconds_rate5m > 0.5
+          for: 10m
+          labels: { severity: warning }
+          annotations:
+            summary: 95% of order requests are slower than 500 ms
+            runbook: docs/runbook.md#flashcartsloworders
+        - alert: FlashCartPodRestarting
+          expr: increase(kube_pod_container_status_restarts_total{namespace="{{ .Release.Namespace }}"}[15m]) > 3
+          labels: { severity: warning }
+          annotations:
+            summary: A FlashCart pod restarted more than 3 times in 15 minutes
+            runbook: docs/runbook.md#flashcartpodrestarting
+{{- end }}
