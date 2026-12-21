@@ -1,0 +1,52 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  helm:
+    name: Helm lint + Kubernetes schema check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: azure/setup-helm@v4
+      - name: Lint chart
+        run: helm lint charts/flashcart
+      - name: Render chart
+        run: helm template flashcart charts/flashcart --namespace flashcart > rendered.yaml
+      - name: Validate against Kubernetes schemas
+        run: |
+          curl -sSL https://github.com/yannh/kubeconform/releases/download/v0.6.7/kubeconform-linux-amd64.tar.gz | tar xz
+          # ServiceMonitor and PrometheusRule are custom resources without built-in schemas
+          ./kubeconform -strict -summary -ignore-missing-schemas rendered.yaml
+
+  terraform:
+    name: Terraform fmt + validate
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: terraform/aws
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+      - run: terraform fmt -check -recursive
+      - run: terraform init -backend=false
+      - run: terraform validate
+
+  security:
+    name: Security scans (Trivy IaC + Gitleaks secrets)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # full history, so Gitleaks checks every commit
+      - name: Trivy misconfiguration scan (Kubernetes + Terraform)
+        run: |
+          docker run --rm -v "$PWD:/src" aquasec/trivy:0.58.1 config /src \
+            --severity HIGH,CRITICAL --exit-code 0
+      - name: Gitleaks secret scan
+        run: |
+          docker run --rm -v "$PWD:/repo" zricethezav/gitleaks:v8.21.2 \
+            detect --source /repo --redact --verbose
