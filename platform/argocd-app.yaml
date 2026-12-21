@@ -1,0 +1,24 @@
+# GitOps: Argo CD watches this Git repo and keeps the cluster matching it.
+# Change values.yaml, push to GitHub, and Argo CD deploys the change by itself.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: flashcart
+  namespace: argocd
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/naveen64221/launchpad.git
+    targetRevision: main
+    path: charts/flashcart
+    helm:
+      releaseName: flashcart
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: flashcart
+  syncPolicy:
+    automated:
+      prune: true      # delete things that were removed from Git
+      selfHeal: true   # undo manual changes made directly in the cluster
+    syncOptions:
+      - CreateNamespace=true

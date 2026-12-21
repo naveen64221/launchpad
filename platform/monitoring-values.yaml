@@ -1,0 +1,40 @@
+# Settings for the kube-prometheus-stack Helm chart (Prometheus, Alertmanager, Grafana).
+# Trimmed for a laptop; in production you would keep longer retention and more replicas.
+
+prometheus:
+  prometheusSpec:
+    retention: 2d
+    # Pick up ServiceMonitors and PrometheusRules from every namespace, not only this release.
+    serviceMonitorSelectorNilUsesHelmValues: false
+    ruleSelectorNilUsesHelmValues: false
+    resources:
+      requests: { cpu: 100m, memory: 400Mi }
+      limits: { memory: 1Gi }
+
+alertmanager:
+  alertmanagerSpec:
+    resources:
+      requests: { cpu: 10m, memory: 32Mi }
+      limits: { memory: 128Mi }
+
+grafana:
+  adminPassword: admin          # local demo only; change it, or use a Secret, anywhere real
+  sidecar:
+    dashboards:
+      enabled: true
+      label: grafana_dashboard
+      searchNamespace: ALL      # load dashboards from every namespace (ours lives in "flashcart")
+  resources:
+    requests: { cpu: 50m, memory: 128Mi }
+    limits: { memory: 384Mi }
+
+# Docker Desktop does not expose these control-plane parts; turning them off avoids false alerts.
+kubeEtcd: { enabled: false }
+kubeControllerManager: { enabled: false }
+kubeScheduler: { enabled: false }
+kubeProxy: { enabled: false }
+
+# Docker Desktop: the host disk is not mounted as "shared", so skip reading it
+prometheus-node-exporter:
+  hostRootFsMount:
+    enabled: false
